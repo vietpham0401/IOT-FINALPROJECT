@@ -3,213 +3,355 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Smart Parking IoT - PN532 NFC & Phone Camera ALPR</title>
+  <title>PARKGATE — Trạm Kiểm Soát Hầm Xe Chung Cư</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
-  <!-- Thư viện OCR Tesseract.js nhận diện biển số xe từ Camera điện thoại -->
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 </head>
 <body>
+  <!-- TOP NAVIGATION BAR -->
   <header class="topbar">
-    <div class="brand">
-      <div class="brand-icon">P</div>
-      <div>
-        <h1>Smart Vehicle Parking IoT (PN532 + Camera ALPR)</h1>
-        <p>Xác thực 2 lớp: Thẻ từ NFC/RFID PN532 &amp; Nhận diện biển số bằng Camera điện thoại</p>
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark">P</div>
+        <div class="brand-text">
+          <span class="brand-name">PARKGATE</span>
+          <span class="brand-meta">Hầm Xe Chung Cư · Nhóm 04</span>
+        </div>
       </div>
-    </div>
-    <div class="connection-box">
-      <span id="connBadge" class="badge badge-sim">Chế độ Mô phỏng (Simulator)</span>
-      <button id="btnConfigFirebase" class="btn btn-outline">Kết nối Firebase</button>
+
+      <nav class="nav-tabs" aria-label="Điều hướng chính">
+        <button class="nav-tab active" data-tab="ops">Vận hành trực tiếp</button>
+        <button class="nav-tab" data-tab="cards">Quản lý thẻ từ</button>
+        <button class="nav-tab" data-tab="logs">Nhật ký</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <span id="connBadge" class="status-pill status-sim">Chế độ mô phỏng</span>
+        <button id="btnConnectSerial" class="btn btn-primary">Kết nối ESP32</button>
+        <button id="btnConfigAi" class="btn btn-ghost">AI Vision</button>
+        <button id="btnConfigFirebase" class="btn btn-ghost">Cloud</button>
+        <button id="btnEmergency" class="btn btn-danger-outline">Xả trạm PCCC</button>
+      </div>
     </div>
   </header>
 
-  <!-- Modal cấu hình Firebase -->
-  <div id="firebaseModal" class="modal hidden">
-    <div class="modal-content">
-      <h3>Kết nối Firebase Realtime Database</h3>
-      <p>Nhập URL Firebase Realtime Database của bạn (cùng URL đã nạp trong code ESP32):</p>
-      <input type="text" id="firebaseUrlInput" placeholder="https://your-project-id.firebasedatabase.app" />
+  <!-- GLOBAL ALARM STRIP -->
+  <div id="globalAlarmBanner" class="alarm-banner hidden"></div>
+
+  <!-- MAIN WORKSPACE -->
+  <main class="workspace">
+    <!-- ARCHITECTURAL KPI STRIP -->
+    <section class="kpi-strip">
+      <div class="kpi-cell">
+        <span class="kpi-label">Chỗ trống hiện tại</span>
+        <div class="kpi-row">
+          <strong class="kpi-value mono" id="freeSlotsVal">2 / 2</strong>
+        </div>
+        <span class="kpi-sub" id="parkingStateText">Sẵn sàng đón xe</span>
+      </div>
+
+      <div class="kpi-cell">
+        <span class="kpi-label">Xe hợp lệ trong hầm</span>
+        <div class="kpi-row">
+          <strong class="kpi-value mono" id="authCarsVal">0</strong>
+        </div>
+        <span class="kpi-sub" id="irCompareText">Cảm biến vật lý: 0 xe</span>
+      </div>
+
+      <div class="kpi-cell">
+        <span class="kpi-label">Thanh chắn Barie (Vào / Ra)</span>
+        <div class="gate-pills-row">
+          <span id="gateInBadge" class="gate-pill closed">Cổng Vào: ĐÓNG</span>
+          <span id="gateOutBadge" class="gate-pill closed">Cổng Ra: ĐÓNG</span>
+        </div>
+        <div class="gate-links">
+          <button id="btnToggleGateIn" class="link-btn">Đóng/Mở Vào</button>
+          <span class="sep">·</span>
+          <button id="btnToggleGateOut" class="link-btn">Đóng/Mở Ra</button>
+        </div>
+      </div>
+
+      <div class="kpi-cell">
+        <span class="kpi-label">Doanh thu khách vãng lai</span>
+        <div class="kpi-row">
+          <strong class="kpi-value mono" id="totalRevenueVal">0 đ</strong>
+        </div>
+        <span class="kpi-sub">5.000đ / giờ (10s = 1h demo)</span>
+      </div>
+    </section>
+
+    <!-- TAB 1: VẬN HÀNH TRỰC TIẾP (SƠ ĐỒ HẦM XE + TRẠM CAMERA ALPR) -->
+    <section id="tab-ops" class="tab-panel active">
+      <div class="ops-grid">
+        <!-- LEFT: ARCHITECTURAL PARKING FLOORPLAN -->
+        <div class="surface">
+          <div class="surface-head">
+            <div>
+              <h2>Sơ đồ hầm xe trực tiếp</h2>
+              <p class="muted">Đồng bộ cảm biến hồng ngoại LM393 &amp; 2 động cơ Servo SG90</p>
+            </div>
+            <div class="rfid-readout">
+              <span class="readout-label">Thẻ vừa quẹt</span>
+              <code id="lastScannedUid" class="readout-uid">Chờ thẻ...</code>
+            </div>
+          </div>
+
+          <div class="floorplan">
+            <div class="lanes-row">
+              <div class="lane-box">
+                <div class="lane-meta">
+                  <span class="lane-title">LÀN VÀO · P13</span>
+                  <span id="inIrBadge" class="ir-dot">IR SVN: Trống</span>
+                </div>
+                <div class="barrier-track">
+                  <div class="barrier-post"></div>
+                  <div id="barrierInArm" class="barrier-arm closed"></div>
+                </div>
+              </div>
+
+              <div class="lane-box">
+                <div class="lane-meta">
+                  <span class="lane-title">LÀN RA · P32</span>
+                  <span id="outIrBadge" class="ir-dot">IR SVP: Trống</span>
+                </div>
+                <div class="barrier-track">
+                  <div class="barrier-post"></div>
+                  <div id="barrierOutArm" class="barrier-arm closed"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="driveway-label">LỐI DI CHUYỂN TRONG HẦM</div>
+
+            <div class="slots-grid" id="slotsContainer">
+              <!-- S1 & S2 rendered by app.js -->
+            </div>
+          </div>
+
+          <div class="surface-foot">
+            <div class="foot-label">Đặt giữ chỗ từ xa (3 phút)</div>
+            <div class="inline-form">
+              <select id="resSlotSelect" class="input input-sm">
+                <option value="1">Ô S1 (P35)</option>
+                <option value="2">Ô S2 (P34)</option>
+              </select>
+              <input type="text" id="resPlateInput" class="input" placeholder="Biển số đặt trước (VD: 51G-888.88)" />
+              <button id="btnReserveSlot" class="btn btn-primary">Giữ chỗ</button>
+              <button id="btnCancelReserve" class="btn btn-ghost">Hủy</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT: DUAL CAMERA ALPR BOOTH (CAM 01 VÀO & CAM 02 RA) -->
+        <div class="surface">
+          <div class="surface-head">
+            <div>
+              <h2>2 Camera nhận diện biển số (Vào / Ra)</h2>
+              <p class="muted" id="ocrEngineLabel">Động cơ AI: Tesseract Offline (Bấm "AI Vision" trên thanh đầu để bật Gemini siêu chuẩn &lt; 1s)</p>
+            </div>
+          </div>
+
+          <div class="dual-cam-stack">
+            <!-- CAM 01: CỔNG VÀO -->
+            <div class="cam-unit">
+              <div class="cam-unit-head">
+                <span class="cam-tag cam-tag-in">CAM 01 · CỔNG VÀO</span>
+                <div class="btn-group">
+                  <button id="btnStartCamIn" class="btn btn-ghost btn-xs">Webcam</button>
+                  <button id="btnIpCamIn" class="btn btn-ghost btn-xs">IP ĐT</button>
+                </div>
+              </div>
+              <div id="ipBarCamIn" class="ipcam-bar hidden">
+                <input type="text" id="ipUrlCamIn" class="input" placeholder="http://192.168.1.15:8080/shot.jpg" />
+                <button id="btnConnIpIn" class="btn btn-primary btn-xs">Kết nối</button>
+              </div>
+              <div class="camera-frame camera-frame-sm">
+                <video id="videoCamIn" autoplay playsinline muted></video>
+                <img id="imgCamIn" class="hidden" crossorigin="anonymous" alt="Cam Vào" />
+                <canvas id="canvasCamIn" class="hidden"></canvas>
+                <div class="camera-reticle"><span>BIỂN SỐ VÀO</span></div>
+              </div>
+              <div class="camera-controls-sm">
+                <button id="btnScanCamIn" class="btn btn-primary btn-xs">Quét OCR Vào</button>
+                <input type="text" id="plateCamIn" class="input mono" placeholder="Biển số Cam Vào (VD: 51G-888.88)" />
+                <button id="btnConfirmCamIn" class="btn btn-ghost btn-xs">Chốt</button>
+              </div>
+            </div>
+
+            <!-- CAM 02: CỔNG RA -->
+            <div class="cam-unit">
+              <div class="cam-unit-head">
+                <span class="cam-tag cam-tag-out">CAM 02 · CỔNG RA</span>
+                <div class="btn-group">
+                  <button id="btnStartCamOut" class="btn btn-ghost btn-xs">Webcam</button>
+                  <button id="btnIpCamOut" class="btn btn-ghost btn-xs">IP ĐT</button>
+                </div>
+              </div>
+              <div id="ipBarCamOut" class="ipcam-bar hidden">
+                <input type="text" id="ipUrlCamOut" class="input" placeholder="http://192.168.1.16:8080/shot.jpg" />
+                <button id="btnConnIpOut" class="btn btn-primary btn-xs">Kết nối</button>
+              </div>
+              <div class="camera-frame camera-frame-sm">
+                <video id="videoCamOut" autoplay playsinline muted></video>
+                <img id="imgCamOut" class="hidden" crossorigin="anonymous" alt="Cam Ra" />
+                <canvas id="canvasCamOut" class="hidden"></canvas>
+                <div class="camera-reticle"><span>BIỂN SỐ RA</span></div>
+              </div>
+              <div class="camera-controls-sm">
+                <button id="btnScanCamOut" class="btn btn-primary btn-xs">Quét OCR Ra</button>
+                <input type="text" id="plateCamOut" class="input mono" placeholder="Biển số Cam Ra (VD: 51G-888.88)" />
+                <button id="btnConfirmCamOut" class="btn btn-ghost btn-xs">Chốt</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="matchResultBanner" class="match-banner match-idle">
+            Luồng chuẩn: Cam Vào đọc biển số → Quẹt Thẻ Khách (tự lưu biển số 1 lần) hoặc Thẻ Cư Dân (khớp mới mở).
+          </div>
+
+          <div class="camera-footer">
+            <label class="checkbox-row">
+              <input type="checkbox" id="chkRequire2FA" checked />
+              <span>Bắt buộc khớp biển số Camera 2FA cho Cư Dân</span>
+            </label>
+            <div class="sim-controls">
+              <span class="muted-xs">Thử nhanh:</span>
+              <button id="btnSimMatch" class="link-btn link-ok">Khớp biển số</button>
+              <span class="sep">·</span>
+              <button id="btnSimMismatch" class="link-btn link-err">Sai biển số</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: QUẢN LÝ THẺ TỪ (CƯ DÂN & THẺ KHÁCH) -->
+    <section id="tab-cards" class="tab-panel">
+      <div class="surface">
+        <div class="surface-head">
+          <div>
+            <h2>Cấp phát &amp; quản lý thẻ RFID</h2>
+            <p class="muted">Quẹt thẻ trắng mới lên đầu đọc đỏ để tự điền UID · Lưu vĩnh viễn vào Flash NVS ESP32</p>
+          </div>
+        </div>
+
+        <div class="card-form-grid">
+          <div class="field">
+            <label for="newCardUid">Mã UID thẻ</label>
+            <input type="text" id="newCardUid" class="input mono" placeholder="Quẹt thẻ mới để tự điền..." />
+          </div>
+          <div class="field">
+            <label for="newCardRole">Phân loại thẻ</label>
+            <select id="newCardRole" class="input">
+              <option value="VIP">Xe Cư Dân (Tự quẹt · Miễn phí)</option>
+              <option value="GUEST">Thẻ Khách Vãng Lai (Tự nhận biển số &amp; VietQR)</option>
+              <option value="ADMIN">Thẻ Bảo Vệ / PCCC (Xả trạm khẩn cấp)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="newCardOwner">Tên chủ xe / Căn hộ</label>
+            <input type="text" id="newCardOwner" class="input" placeholder="VD: P1205 - Doãn Huy (Khách để trống)" />
+          </div>
+          <div class="field">
+            <label for="newCardPlate">Biển số đăng ký</label>
+            <input type="text" id="newCardPlate" class="input mono" placeholder="VD: 51G-888.88 (Khách để trống)" />
+          </div>
+          <div class="field field-action">
+            <label>&nbsp;</label>
+            <button id="btnSaveCard" class="btn btn-primary">Lưu cấp thẻ</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="clean-table">
+            <thead>
+              <tr>
+                <th>Mã UID</th>
+                <th>Chủ xe &amp; Biển số</th>
+                <th>Loại thẻ</th>
+                <th>Trạng thái</th>
+                <th style="text-align:right;">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="cardsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: NHẬT KÝ HỆ THỐNG -->
+    <section id="tab-logs" class="tab-panel">
+      <div class="surface">
+        <div class="surface-head">
+          <div>
+            <h2>Nhật ký an ninh &amp; thu phí</h2>
+            <p class="muted">Lịch sử ra vào cổng, xác thực Camera, cảnh báo đỗ lụi và giao dịch VietQR</p>
+          </div>
+          <button id="btnClearLogs" class="btn btn-ghost btn-sm">Xóa nhật ký</button>
+        </div>
+
+        <div class="table-wrap">
+          <table class="clean-table">
+            <thead>
+              <tr>
+                <th style="width:120px;">Thời gian</th>
+                <th>Sự kiện</th>
+                <th>Chi tiết</th>
+                <th style="width:150px;">Trạng thái</th>
+              </tr>
+            </thead>
+            <tbody id="logTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL: GEMINI AI VISION KEY -->
+  <div id="aiModal" class="modal hidden">
+    <div class="modal-card">
+      <h3>Bật AI Gemini Vision (Đọc biển số chuẩn 99% &lt; 1 giây)</h3>
+      <p class="muted">Dán mã API Key miễn phí lấy trong 15 giây tại <a href="https://aistudio.google.com/apikey" target="_blank" style="color:#141413;font-weight:600;">aistudio.google.com/apikey</a> (để trống nếu muốn chạy Tesseract Offline).</p>
+      <input type="password" id="geminiKeyInput" class="input mono" placeholder="AIzaSy..." />
       <div class="modal-actions">
-        <button id="btnCancelModal" class="btn btn-outline">Đóng</button>
-        <button id="btnSaveFirebase" class="btn btn-primary">Lưu &amp; Kết nối</button>
+        <button id="btnCancelAiModal" class="btn btn-ghost">Đóng</button>
+        <button id="btnSaveAiKey" class="btn btn-primary">Lưu &amp; kích hoạt AI</button>
       </div>
     </div>
   </div>
 
-  <main class="container">
-    <!-- Hàng thống kê tổng quan -->
-    <section class="stats-grid">
-      <div class="stat-card">
-        <span class="stat-label">Tổng số ô đỗ (LM393 IR)</span>
-        <strong class="stat-value" id="totalSlotsVal">2</strong>
-        <span class="stat-sub">2 IR Ô đỗ + 2 IR Cổng Vào/Ra</span>
+  <!-- MODAL: FIREBASE CLOUD -->
+  <div id="firebaseModal" class="modal hidden">
+    <div class="modal-card">
+      <h3>Kết nối Firebase Realtime Database</h3>
+      <p class="muted">Nhập đường dẫn cơ sở dữ liệu Firebase để đồng bộ trạng thái hầm xe qua Internet.</p>
+      <input type="text" id="firebaseUrlInput" class="input mono" placeholder="https://your-project-id.firebasedatabase.app" />
+      <div class="modal-actions">
+        <button id="btnCancelModal" class="btn btn-ghost">Đóng</button>
+        <button id="btnSaveFirebase" class="btn btn-primary">Lưu &amp; kết nối</button>
       </div>
-      <div class="stat-card stat-free">
-        <span class="stat-label">Chỗ còn trống</span>
-        <strong class="stat-value" id="freeSlotsVal">2</strong>
-        <span class="stat-sub" id="parkingStateText">Sẵn sàng đón xe</span>
-      </div>
-      <div class="stat-card stat-occupied">
-        <span class="stat-label">Xe đang đỗ</span>
-        <strong class="stat-value" id="occupiedSlotsVal">0</strong>
-        <span class="stat-sub">Cập nhật thời gian thực</span>
-      </div>
-      <div class="stat-card">
-        <span class="stat-label">Trạng thái Barie (Servo)</span>
-        <strong class="stat-value gate-closed" id="gateStatusVal">ĐANG ĐÓNG (0°)</strong>
-        <div class="gate-actions">
-          <button id="btnToggleGate" class="btn btn-sm">Mở/Đóng Cổng Từ Xa</button>
-        </div>
-      </div>
-    </section>
-
-    <!-- KHU VỰC MỚI: CAMERA ĐIỆN THOẠI NHẬN DIỆN & ĐỐI CHIẾU BIỂN SỐ (2FA ALPR) -->
-    <section class="panel camera-panel">
-      <div class="panel-header">
-        <div>
-          <h2>📸 Camera Điện Thoại Nhận Diện &amp; Đối Chiếu Biển Số (2-Factor Verification)</h2>
-          <span class="hint">Đối chiếu biển số xe từ Camera điện thoại với biển số đăng ký trên thẻ PN532 trước khi mở Barie</span>
-        </div>
-        <div class="camera-mode-controls">
-          <button id="btnStartWebCam" class="btn btn-primary btn-sm">📱 Bật Camera Điện Thoại / Webcam</button>
-          <button id="btnUseIpCam" class="btn btn-outline btn-sm">🌐 Dùng IP Webcam App</button>
-        </div>
-      </div>
-
-      <!-- Ô nhập URL IP Webcam nếu dùng app IP Webcam trên Android/iOS -->
-      <div id="ipCamConfigBar" class="ipcam-bar hidden">
-        <input type="text" id="ipCamUrlInput" placeholder="Nhập link IP Webcam ĐT (VD: http://192.168.1.15:8080/shot.jpg)" />
-        <button id="btnConnectIpCam" class="btn btn-primary btn-sm">Kết nối Camera ĐT</button>
-      </div>
-
-      <div class="alpr-grid">
-        <!-- Khung hình Camera trực tiếp -->
-        <div class="camera-viewport-wrap">
-          <div class="camera-viewport">
-            <video id="cameraVideo" autoplay playsinline muted></video>
-            <img id="ipCamImage" class="hidden" crossorigin="anonymous" alt="IP Camera Stream" />
-            <canvas id="captureCanvas" class="hidden"></canvas>
-            <div class="plate-target-box">
-              <span>Đưa biển số xe vào khung này</span>
-            </div>
-          </div>
-          <div class="camera-actions">
-            <button id="btnScanOcr" class="btn btn-success">🔍 Chụp &amp; Đọc Biển Số Bằng AI (OCR)</button>
-            <span id="ocrStatusText" class="ocr-status">Sẵn sàng quét OCR</span>
-          </div>
-        </div>
-
-        <!-- Bảng đối chiếu Thẻ PN532 vs Biển Số Camera -->
-        <div class="verification-card">
-          <h3>Bảng Đối Chiếu Xác Thực 2 Lớp (PN532 + Camera)</h3>
-
-          <div class="compare-row">
-            <div class="compare-box">
-              <span class="compare-label">1. Thẻ PN532 vừa quẹt</span>
-              <strong id="verifyCardUid" class="compare-uid">Chưa quẹt thẻ</strong>
-              <span id="verifyCardOwner" class="compare-sub">Chủ xe: ---</span>
-              <div class="expected-plate-tag">
-                Biển số đăng ký thẻ: <strong id="expectedPlateVal">---</strong>
-              </div>
-            </div>
-
-            <div class="compare-vs">VS</div>
-
-            <div class="compare-box">
-              <span class="compare-label">2. Biển số Camera đọc được</span>
-              <strong id="detectedPlateVal" class="compare-plate">---</strong>
-              <span class="compare-sub">Có thể sửa/nhập biển số để test:</span>
-              <div class="manual-plate-input">
-                <input type="text" id="manualPlateInput" placeholder="VD: 29A-123.45" />
-                <button id="btnVerifyPlateNow" class="btn btn-primary btn-sm">Đối chiếu ngay</button>
-              </div>
-            </div>
-          </div>
-
-          <!-- Kết quả đối chiếu -->
-          <div id="matchResultBanner" class="match-banner match-idle">
-            ⏳ Bước 1: Hãy quẹt thẻ PN532 (hoặc bấm nút giả lập quẹt thẻ bên dưới) → Bước 2: Quét biển số qua Camera để mở cổng.
-          </div>
-
-          <!-- Nút test nhanh tình huống Đúng biển số / Sai biển số khi thuyết trình -->
-          <div class="quick-demo-bar">
-            <span>Test nhanh khi thuyết trình:</span>
-            <button id="btnSimMatch" class="btn btn-sm btn-outline-green">✅ Giả lập Camera thấy ĐÚNG biển số</button>
-            <button id="btnSimMismatch" class="btn btn-sm btn-outline-red">🚨 Giả lập Camera thấy SAI biển số (Xe gian)</button>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <div class="main-grid">
-      <!-- Sơ đồ bãi đỗ xe trực quan -->
-      <section class="panel">
-        <div class="panel-header">
-          <h2>Sơ Đồ Bãi Đỗ Xe Thời Gian Thực (Live Map)</h2>
-          <span class="hint">Bấm vào từng ô đỗ để giả lập cảm biến IR phát hiện xe</span>
-        </div>
-
-        <div class="parking-map">
-          <div class="gate-zone">
-            <div class="rfid-reader-box">
-              <span class="rfid-title">Đầu đọc NFC/RFID PN532 (I2C: 0x24)</span>
-              <span id="lastScannedUid" class="rfid-uid">Chờ quẹt thẻ...</span>
-            </div>
-            <div class="barrier-arm-wrap">
-              <div id="barrierArm" class="barrier-arm closed"></div>
-              <span class="barrier-label">Thanh chắn Servo SG90</span>
-            </div>
-          </div>
-
-          <div class="slots-row" id="slotsContainer">
-            <!-- Render bằng JS -->
-          </div>
-        </div>
-
-        <!-- Bộ giả lập quẹt thẻ PN532 nhanh ngay trên Web -->
-        <div class="sim-controls">
-          <h3>Bước 1: Mô Phỏng Quẹt Thẻ PN532 (Khớp mã UID trên ESP32 &amp; Wokwi)</h3>
-          <div class="sim-buttons">
-            <button class="btn btn-valid" data-uid="01 02 03 04">
-              Quẹt thẻ Xe 1 (UID: 01 02 03 04 → Biển: 29A-123.45)
-            </button>
-            <button class="btn btn-valid" data-uid="11 22 33 44">
-              Quẹt thẻ Xe 2 (UID: 11 22 33 44 → Biển: 30F-678.90)
-            </button>
-            <button class="btn btn-valid" data-uid="55 66 77 88">
-              Quẹt thẻ Xe 3 (UID: 55 66 77 88 → Biển: 51G-888.88)
-            </button>
-            <button class="btn btn-danger" data-uid="AA BB CC DD">
-              Quẹt thẻ Lạ (UID: AA BB CC DD → Từ chối ngay!)
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <!-- Lịch sử quẹt thẻ & đối chiếu biển số -->
-      <section class="panel">
-        <div class="panel-header">
-          <h2>Nhật Ký Kiểm Soát Ra/Vào (PN532 + Camera Logs)</h2>
-          <button id="btnClearLogs" class="btn btn-outline btn-sm">Xóa lịch sử</button>
-        </div>
-        <div class="table-wrap">
-          <table class="log-table">
-            <thead>
-              <tr>
-                <th>Thời gian</th>
-                <th>UID Thẻ PN532</th>
-                <th>Biển số Thẻ vs Camera</th>
-                <th>Kết quả</th>
-              </tr>
-            </thead>
-            <tbody id="logTableBody">
-              <!-- Render bằng JS -->
-            </tbody>
-          </table>
-        </div>
-      </section>
     </div>
-  </main>
+  </div>
+
+  <!-- MODAL: VIETQR BILLING -->
+  <div id="qrPaymentModal" class="modal hidden">
+    <div class="modal-card modal-qr">
+      <span class="qr-eyebrow">THANH TOÁN CỔNG RA · VIETQR</span>
+      <div class="qr-amount mono" id="qrAmountVal">5,000 VNĐ</div>
+      <p id="qrPlateInfo" class="muted">Biển số: --- · Thời gian đỗ: ---</p>
+      <div class="qr-frame">
+        <img id="vietQrImg" alt="VietQR Payment" />
+      </div>
+      <p class="muted-xs">Khách quét mã bằng ứng dụng ngân hàng, sau đó xác nhận để mở Barie Cổng Ra.</p>
+      <div class="modal-actions modal-actions-center">
+        <button id="btnCancelQr" class="btn btn-ghost">Đóng</button>
+        <button id="btnConfirmPaid" class="btn btn-primary">Xác nhận đã thu · Mở Barie</button>
+      </div>
+    </div>
+  </div>
 
   <script src="app.js"></script>
 </body>
